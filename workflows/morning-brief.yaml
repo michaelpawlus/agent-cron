@@ -1,0 +1,15 @@
+name: morning-brief
+description: Daily intelligence briefing for the Prospect Development team
+phase: 2
+enabled: true
+schedule: 0 6 * * *
+working_dir: /home/michaelpawlus/projects/chief-of-staff
+prompt_file: prompts/morning-brief.md
+expected_output: ${OBSIDIAN_VAULT_PATH}/daily-briefings/briefing-{date}.md
+expected_output_min_bytes: 8000
+expected_runtime_seconds: 600
+post_run: []
+tripwires:
+  max_silent_failures_30d: 3
+  max_runtime_anomalies_30d: 2
+  on_trip: disable_and_notify
