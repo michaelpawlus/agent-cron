@@ -4,6 +4,8 @@ Scheduled headless Claude Code workflows — failure-loud, observable, and disci
 
 `agent-cron` runs `claude -p` workflows on a schedule (and on demand). A workflow's prompt, working directory, and expected output live in a single YAML file. Every run writes a structured manifest. Every failure fires a Windows toast.
 
+> **Built on [typer-duo](https://github.com/michaelpawlus/typer-duo).** agent-cron is the first reference adopter of `DuoApp`, the dual-output (JSON to stdout, human to stderr) CLI base class. Every subcommand here supports `--json` for free.
+
 ## Why this exists
 
 Several personal workflows (`morning-brief`, `newsandideas`, future weekly-update generators) share the same shape: a Claude Code session reads a project's CLAUDE.md, runs CLI tools and MCP queries, synthesizes, and writes to Obsidian. Automating them one-off creates duplicated plumbing and silent-failure surfaces. `agent-cron` consolidates that plumbing and refuses to fail quietly.

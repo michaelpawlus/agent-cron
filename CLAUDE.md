@@ -1,5 +1,16 @@
 # CLAUDE.md — agent-cron
 
+## Built on typer-duo
+
+This CLI uses [`typer-duo`](https://github.com/michaelpawlus/typer-duo)'s `DuoApp` (see `agent_cron/cli.py`). `DuoApp` auto-injects `--json` on every subcommand, routes JSON to stdout / human output to stderr, and surfaces structured errors via `DuoError`. When adding a new subcommand:
+
+- `return` a JSON-serializable value (dict/list/str) — typer-duo handles both output modes.
+- For human formatting that differs from the auto-format, define a sibling `format_<func_name>(result) -> str` in the same module.
+- For non-zero exits with a *simple* error, raise `DuoError(msg, code=N, details={...})`.
+- For non-zero exits with a *rich result payload* (e.g. workflow failure), use the local `_emit_result_and_exit` helper.
+
+agent-cron is the first reference adopter; treat it as the canonical example.
+
 ## What this repo is
 
 `agent-cron` is the scheduling and observability layer for headless Claude Code workflows on this machine. Other personal-use projects (`morning-brief`, `newsandideas`, etc.) own their prompts and CLAUDE.md context; `agent-cron` owns the headless plumbing: invoking `claude -p`, writing manifests, firing failure notifications, and (eventually) dispatching on a schedule.
