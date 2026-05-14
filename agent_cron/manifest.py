@@ -31,7 +31,10 @@ class Manifest:
     notes: str = ""
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        data = asdict(self)
+        data["silent_failure"] = self.silent_failure
+        data["success"] = self.success
+        return data
 
     @property
     def silent_failure(self) -> bool:
@@ -48,7 +51,7 @@ def write_manifest(workflow: Workflow, manifest: Manifest) -> Path:
     log_dir.mkdir(parents=True, exist_ok=True)
     path = log_dir / f"{manifest.run_id}.json"
     with path.open("w") as f:
-        json.dump(manifest.to_dict(), f, indent=2)
+        json.dump(asdict(manifest), f, indent=2)
     return path
 
 

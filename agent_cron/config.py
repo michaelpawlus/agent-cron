@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import yaml
@@ -49,6 +49,36 @@ class Workflow:
 
 
 _ENV_VAR_RE = re.compile(r"\$\{([^}]+)\}")
+
+_DURATION_RE = re.compile(r"^\s*(\d+)\s*([hdwm])\s*$")
+
+
+def parse_duration(s: str) -> timedelta:
+    """Parse '1h', '24h', '7d', '30d' (also 'm' minutes, 'w' weeks) into a timedelta.
+
+    Raises ValueError on unrecognised input. Shared parser so future `--since` /
+    `--until` flags across the CLI use the same syntax.
+    """
+    if not isinstance(s, str):
+        raise ValueError(f"Invalid duration: {s!r}")
+    m = _DURATION_RE.match(s)
+    if not m:
+        raise ValueError(
+            f"Invalid duration: {s!r}. Expected forms like '1h', '24h', '7d', '30d'."
+        )
+    n = int(m.group(1))
+    if n <= 0:
+        raise ValueError(f"Duration must be positive: {s!r}")
+    unit = m.group(2)
+    if unit == "m":
+        return timedelta(minutes=n)
+    if unit == "h":
+        return timedelta(hours=n)
+    if unit == "d":
+        return timedelta(days=n)
+    if unit == "w":
+        return timedelta(weeks=n)
+    raise ValueError(f"Invalid duration: {s!r}")
 
 
 def _expand_path(raw: str, base: Path | None = None) -> Path:

@@ -59,6 +59,10 @@ logs/<workflow>/  # per-run .log and .json + NOTIFIER_BROKEN sentinel
 - **Manifests are append-only.** Never rewrite or delete past run JSON files in normal operation.
 - **Path expansion**: `${VAR}` env vars and `{date}` (today's ISO date) are expanded in `expected_output`. See `Workflow.expand_expected_output`.
 
+## Triage
+
+When a tripwire fires or a Windows toast lands, run `agent-cron logs failures --since 7d` first. It is the canonical entry point for failure triage — non-zero exits across every workflow, newest-first, with `--include-silent` to surface exit-0-but-no-output runs the toast also catches. Both `logs` commands support `--json` so the same triage path works from a Claude Code session.
+
 ## Don't add (initial build is intentionally minimal)
 
 - Retry logic in the runner — failed workflows notify and stop.

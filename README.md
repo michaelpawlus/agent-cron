@@ -49,6 +49,9 @@ agent-cron enable <workflow>          # set enabled: true in the workflow YAML
 agent-cron disable <workflow>
 agent-cron promote <workflow> --phase 3
 agent-cron dispatch                   # scheduler entry point (runs due workflows)
+
+agent-cron logs tail [--workflow X] [--n 20] [--follow]   # recent manifests, newest-first
+agent-cron logs failures --since 7d [--include-silent]    # failed runs in the last window
 ```
 
 Every command supports `--json`. JSON goes to stdout; human-readable output goes to stderr. Errors as `{"error": "...", "code": N}`.

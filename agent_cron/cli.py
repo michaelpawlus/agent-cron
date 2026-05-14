@@ -8,6 +8,7 @@ multi-section status reports), this module defines `format_<func_name>` hooks.
 
 import json
 import sys
+import time
 from datetime import datetime, timezone
 from statistics import mean
 from typing import Any
@@ -15,15 +16,16 @@ from typing import Any
 import typer
 from typer_duo import DuoApp, DuoError, duo_print, is_json_mode
 
-from . import dispatcher, notifier, tripwires
+from . import dispatcher, logs as logs_mod, notifier, tripwires
 from .config import (
     Workflow,
     discover_workflows,
     get_workflow,
+    parse_duration,
     set_enabled,
     set_phase,
 )
-from .manifest import build_manifest, new_run_id, read_manifests, write_manifest
+from .manifest import Manifest, build_manifest, new_run_id, read_manifests, write_manifest
 from .runner import run_post_run_hooks, run_workflow
 
 app = DuoApp(
@@ -319,6 +321,160 @@ def format_cmd_dispatch(result: dict) -> str:
     if not outcomes:
         return "no workflows due"
     return "\n".join(f"{o['workflow']}: {o['status']}  {o['detail']}" for o in outcomes)
+
+
+_logs_app = DuoApp(
+    name="logs",
+    help="Read-only views over per-run manifest history.",
+    no_args_is_help=True,
+)
+app.add_typer(_logs_app, name="logs")
+
+
+def _resolve_workflow_arg(name: str | None) -> list[Workflow]:
+    """Resolve the optional --workflow filter to one or all workflows.
+
+    - None / "" → every discovered workflow.
+    - Unknown name → DuoError with exit code 1 (per the `logs` spec).
+    - No workflows configured at all → DuoError with exit code 2.
+    """
+    all_wfs = discover_workflows()
+    if not all_wfs:
+        raise DuoError("No workflows configured.", code=2)
+    if not name:
+        return all_wfs
+    for wf in all_wfs:
+        if wf.name == name:
+            return [wf]
+    raise DuoError(f"Unknown workflow: {name}", code=1)
+
+
+def _collect_manifests(workflows: list[Workflow]) -> list[Manifest]:
+    """Merge manifests across workflows. Surfaces read errors as DuoError(code=1)."""
+    out: list[Manifest] = []
+    for wf in workflows:
+        try:
+            out.extend(read_manifests(wf))
+        except OSError as e:
+            raise DuoError(f"Failed to read logs for {wf.name}: {e}", code=1)
+    return out
+
+
+def _query_block(workflow: str | None, **extras: Any) -> dict:
+    block: dict = {"workflow": workflow}
+    block.update(extras)
+    return block
+
+
+def _logs_payload(manifests: list[Manifest], query: dict) -> dict:
+    return {
+        "schema_version": 1,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "query": query,
+        "count": len(manifests),
+        "manifests": [m.to_dict() for m in manifests],
+    }
+
+
+@_logs_app.command("tail")
+def cmd_logs_tail(
+    workflow: str | None = typer.Option(
+        None, "--workflow", help="Restrict to a single workflow."
+    ),
+    n: int = typer.Option(20, "--n", help="How many recent manifests to show."),
+    follow: bool = typer.Option(
+        False, "--follow", help="Poll log dirs every 2s and print new manifests (human mode)."
+    ),
+) -> dict | None:
+    """Show the most recent manifests across all workflows (or one), newest-first."""
+    workflows = _resolve_workflow_arg(workflow)
+    manifests = logs_mod.sort_newest_first(_collect_manifests(workflows))
+    sliced = manifests[: max(n, 0)]
+    payload = _logs_payload(sliced, _query_block(workflow, n=n, follow=follow))
+
+    if follow and not is_json_mode():
+        duo_print(_format_logs_table(payload))
+        _follow_loop(workflows, seen={m.run_id for m in manifests})
+        return None
+
+    return payload
+
+
+def format_cmd_logs_tail(result: dict | None) -> str:
+    if result is None:
+        return ""
+    return _format_logs_table(result)
+
+
+@_logs_app.command("failures")
+def cmd_logs_failures(
+    since: str = typer.Option(..., "--since", help="Duration window, e.g. 1h, 24h, 7d, 30d."),
+    workflow: str | None = typer.Option(
+        None, "--workflow", help="Restrict to a single workflow."
+    ),
+    include_silent: bool = typer.Option(
+        False, "--include-silent", help="Also include silent-failure runs (exit 0, no output)."
+    ),
+) -> dict:
+    """Show failed runs in the last `--since` window, newest-first."""
+    try:
+        window = parse_duration(since)
+    except ValueError as e:
+        raise DuoError(str(e), code=1)
+
+    workflows = _resolve_workflow_arg(workflow)
+    cutoff = datetime.now(timezone.utc) - window
+    manifests = _collect_manifests(workflows)
+    filtered = logs_mod.filter_since(manifests, cutoff)
+    failures = logs_mod.filter_failures(filtered, include_silent=include_silent)
+    failures = logs_mod.sort_newest_first(failures)
+
+    return _logs_payload(
+        failures,
+        _query_block(workflow, since=since, include_silent=include_silent),
+    )
+
+
+def format_cmd_logs_failures(result: dict) -> str:
+    return _format_logs_table(result)
+
+
+def _format_logs_table(result: dict) -> str:
+    manifests = result.get("manifests", [])
+    if not manifests:
+        return "no matching runs"
+    lines = [logs_mod.TABLE_HEADER]
+    for m in manifests:
+        status = "ok" if m["success"] else ("silent" if m["silent_failure"] else "fail")
+        lines.append(
+            f"{m['workflow']:<20} "
+            f"{m['run_id']:<22} "
+            f"{m['exit_code']:<5} "
+            f"{m['duration_seconds']:<7.0f} "
+            f"{m['output_size_bytes']:<10} "
+            f"{status}"
+        )
+    return "\n".join(lines)
+
+
+def _follow_loop(workflows: list[Workflow], seen: set[str]) -> None:
+    """Best-effort poll for new manifests. Stops on KeyboardInterrupt.
+
+    Documented as a convenience, not a streaming guarantee — JSON mode skips it
+    entirely (a single snapshot is emitted instead).
+    """
+    duo_print("following (Ctrl-C to stop)…")
+    try:
+        while True:
+            time.sleep(2)
+            fresh = logs_mod.sort_newest_first(_collect_manifests(workflows))
+            for m in reversed(fresh):
+                if m.run_id in seen:
+                    continue
+                seen.add(m.run_id)
+                duo_print(logs_mod.format_manifest_row(m))
+    except KeyboardInterrupt:
+        duo_print("stopped.")
 
 
 def main() -> None:  # pragma: no cover
